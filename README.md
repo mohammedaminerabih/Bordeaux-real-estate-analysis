@@ -95,6 +95,14 @@ python src/error_analysis.py
 The first three scripts use the same 80/20 split, the baseline script also measures a median-only predictor, validation script evaluates the fixed Random Forest settings on five shuffled folds and fits feature encodings separately inside each fold. 
 These evaluations are random splits within Bordeaux in 2024, not tests of future years or unseen places. Date-of-sale-derived predictors are excluded because the project is framed as a listing-time estimate, postal areas use fixed 100-code intervals and ONE-HOT indicators rather than an artificial ordinal scale.
 
+### Run the interactive results dashboard
+
+The Streamlit dashboard displays the tracked EDA figures, model metrics, cross-validation scores, and Random Forest feature importances. It is a results browser, not a tool for predicting an individual listing; it runs without the ignored raw or processed data files.
+
+```bash
+streamlit run app.py
+```
+
 ## Project Structure
 
 ```
@@ -108,8 +116,10 @@ Bordeaux-real-estate-analysis/
 │       └── inspection_results.txt (optional)
 ├── notebooks/
 │   └── 01_eda.ipynb
+├── app.py
 ├── src/
 │   ├── feature_utils.py
+│   ├── dashboard_data.py
 │   ├── preprocessing.py
 │   ├── data_cleaning.py
 │   ├── feature_engineering.py
@@ -119,7 +129,8 @@ Bordeaux-real-estate-analysis/
 │   ├── model_validation.py
 │   └── error_analysis.py
 ├── tests/
-│   └── test_feature_utils.py
+│   ├── test_feature_utils.py
+│   └── test_dashboard_data.py
 ├── results/
 │   ├── figures/
 │   ├── baseline_metrics.txt
