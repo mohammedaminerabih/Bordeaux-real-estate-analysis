@@ -1,0 +1,5 @@
+model,retained,n_train,n_test,mae,rmse,r2,mae_ci_low,mae_ci_high
+Median baseline,False,3723,4524,1028.9957,1410.4928,-0.0042,1000.3851,1056.8763
+Linear regression,False,3723,4524,920.8676,1292.9960,0.1562,895.2852,946.7978
+Random Forest,True,3723,4524,845.6748,1187.3884,0.2884,821.5954,870.8120
+Gradient Boosting,False,3723,4524,862.2512,1207.5823,0.2640,838.4865,887.3812

@@ -1,141 +1,128 @@
-"""
-Data Cleaning and Feature Engineering
+"""Bordeaux DVF rows -> one row per sale of a single home
+
+Run from the project root, after preprocessing.py:
+    python src/data_cleaning.py
+
+DVF writes a sale ("mutation") as one row per property and per land use of the
+plot, and every row repeats the full price. A house on a plot with "sols" and
+"jardins" shows up twice with only the land use changing. It is still one house,
+counting it twice would halve its price per m². Rows that are identical including
+the land use are different homes, e.g. two identical flats sold together.
+
+Only sales of exactly one house or flat are kept, since price per m² makes sense
+for those. Bulk sales, land only, outbuildings only and homes with no built surface
+are dropped
 """
 
 import pandas as pd
-import numpy as np
-from pathlib import Path
 
-def clean_data(input_file='data/processed/bordeaux_data.csv', output_file='data/processed/bordeaux_clean.csv'):
-    # Determine base directory to function anywhere
-    base_dir = Path(__file__).resolve().parent.parent
-    input_path = base_dir / input_file
-    output_path = base_dir / output_file
+from config import TARGET, TEST_YEAR, TRAIN_YEAR, bordeaux_data, clean_data
 
-    print(f"Loading {input_path}.")
-    try:
-        df = pd.read_csv(input_path, low_memory=False)
-    except FileNotFoundError:
-        print(f"Error: {input_path} not found.")
-        return
+HOME_TYPES = ["Maison", "Appartement"]
+# columns that describe one home
+HOME_KEY = [
+    "id_mutation",
+    "id_parcelle",
+    "lot1_numero",
+    "type_local",
+    "surface_reelle_bati",
+    "nombre_pieces_principales",
+]
+# one piece of land
+LAND_KEY = ["id_mutation", "id_parcelle", "nature_culture", "surface_terrain"]
+SALE_COLUMNS = [
+    "id_mutation",
+    "date_mutation",
+    "valeur_fonciere",
+    "type_local",
+    "code_postal",
+    "surface_reelle_bati",
+    "nombre_pieces_principales",
+    "latitude",
+    "longitude",
+]
+MIN_PRICE_M2, MAX_PRICE_M2 = 500, 15_000  # €/m², both excluded
+MAX_SURFACE_M2 = 500  # above that it is mostly not housing
 
-    print(f"Original shape: {df.shape}")
 
-    # 1) filter "Business"
-    print("\n1. Applying filters ...")
+def check_one_price_per_sale(rows: pd.DataFrame) -> None:
+    """Raise if the rows of a sale have different prices, rather than picking one"""
+    prices_per_sale = rows.groupby("id_mutation")["valeur_fonciere"].nunique()
+    inconsistent = prices_per_sale[prices_per_sale > 1]
+    if not inconsistent.empty:
+        raise ValueError(f"Sales with several prices: {inconsistent.index[:10].tolist()}")
 
-    # Keep only 'Vente'
-    df_clean = df[df['nature_mutation'] == 'Vente'].copy()
-    print(f"   - After filtering 'Vente': {len(df_clean)}")
 
-    # Keep only 'Maison' and 'Appartement'
-    df_clean = df_clean[df_clean['type_local'].isin(['Maison', 'Appartement'])]
-    print(f"   - After filtering Housing: {len(df_clean)}")
+def homes_per_sale(homes: pd.DataFrame) -> pd.Series:
+    """Number of homes in each sale
 
-    # Drop missing prices
-    df_clean = df_clean.dropna(subset=['valeur_fonciere'])
-    print(f"   - After dropping missing prices: {len(df_clean)}")
+    Rows with the same home description come once per home and per land use,
+    so homes = rows / distinct land uses
+    """
+    land_use = (
+        homes["nature_culture"].fillna("none")
+        + "|"
+        + homes["surface_terrain"].fillna(0).astype(str)
+    )
+    rows_per_home = homes.assign(land_use=land_use).groupby(HOME_KEY, dropna=False)["land_use"]
+    homes_per_description = rows_per_home.size() / rows_per_home.nunique()
+    return homes_per_description.groupby(level="id_mutation").sum()
 
-    # Check the fields needed below instead of silently continuing with an incomplete input file.
-    cols_to_keep = [
-        'id_mutation', 'date_mutation', 'nature_mutation', 'valeur_fonciere',
-        'type_local', 'code_postal', 'nom_commune',
-        'surface_reelle_bati', 'nombre_pieces_principales',
-        'latitude', 'longitude'
+
+def single_home_sales(rows: pd.DataFrame) -> pd.DataFrame:
+    """One row per "Vente" with exactly one home
+
+    Also adds what a listing would show: has_outbuilding (garage, parking, cellar)
+    and land_m2, the land sold with the home
+    """
+    rows = rows[(rows["nature_mutation"] == "Vente") & rows["valeur_fonciere"].notna()]
+    check_one_price_per_sale(rows)
+
+    homes = rows[rows["type_local"].isin(HOME_TYPES)]
+    count = homes_per_sale(homes)
+    single = homes[homes["id_mutation"].isin(count.index[count == 1])]
+    # all rows of a single-home sale describe the same home, keep the first
+    sales = single.drop_duplicates("id_mutation")[SALE_COLUMNS].set_index("id_mutation")
+
+    is_outbuilding = rows["type_local"].eq("Dépendance")
+    sales["has_outbuilding"] = is_outbuilding.groupby(rows["id_mutation"]).any()
+    land = rows.dropna(subset=["surface_terrain"]).drop_duplicates(LAND_KEY)
+    sales["land_m2"] = land.groupby("id_mutation")["surface_terrain"].sum()
+    sales["land_m2"] = sales["land_m2"].fillna(0)
+    return sales.reset_index()
+
+
+def add_price_per_m2(sales: pd.DataFrame) -> pd.DataFrame:
+    """Target = sale price / built surface"""
+    sales = sales[sales["surface_reelle_bati"] > 0].copy()
+    sales[TARGET] = sales["valeur_fonciere"] / sales["surface_reelle_bati"]
+    return sales
+
+
+def remove_outliers(sales: pd.DataFrame) -> pd.DataFrame:
+    """Drop implausible prices/surfaces and sales with no rooms or coordinates"""
+    return sales[
+        sales[TARGET].between(MIN_PRICE_M2, MAX_PRICE_M2, inclusive="neither")
+        & (sales["surface_reelle_bati"] <= MAX_SURFACE_M2)
+        & (sales["nombre_pieces_principales"] > 0)
+        & sales["latitude"].notna()
+        & sales["longitude"].notna()
     ]
-    missing_columns = [column for column in cols_to_keep if column not in df_clean.columns]
-    if missing_columns:
-        raise ValueError(f"Input data is missing required columns: {missing_columns}")
-    df_clean = df_clean[cols_to_keep]
 
-    # DVF repeats the mutation value on its component rows. we don't choose one value if the source data disagrees within a mutation
-    price_counts = df_clean.groupby('id_mutation')['valeur_fonciere'].nunique(dropna=True)
-    inconsistent_prices = price_counts[price_counts > 1]
-    if not inconsistent_prices.empty:
-        raise ValueError(
-            "Found mutations with multiple fonciere values; review the source "
-            f"before aggregating: {inconsistent_prices.index[:10].tolist()}"
-        )
 
-    # 3) Deduplication Logic 
-    # The modeling unit is one complete mutation (transaction)
-    # The transaction price is repeated on its DVF rows
-    # built surfaces and room counts are sumed across the selected housing
-    # rows. A sale containing both houses and apartments is labeled "Mixte"
+def clean(rows: pd.DataFrame) -> pd.DataFrame:
+    """Raw Bordeaux rows -> one row per single-home sale"""
+    return remove_outliers(add_price_per_m2(single_home_sales(rows)))
 
-    print("\n2. Handling multi-row transactions...")
 
-    # Define aggregation rules
-    agg_rules = {
-        'date_mutation': 'first',
-        'valeur_fonciere': 'first',  # Price is repeated, take one
-        'type_local': lambda values: (
-            values.dropna().iloc[0]
-            if values.dropna().nunique() == 1
-            else 'Mixte'
-        ),
-        'code_postal': 'first',
-        'nom_commune': 'first',
-        'surface_reelle_bati': 'sum', # Sum surface parts if split
-        'nombre_pieces_principales': 'sum',
-        'latitude': 'mean',          # Approximate center for multi-parcel sales
-        'longitude': 'mean'
-    }
+def main() -> None:
+    for year in (TRAIN_YEAR, TEST_YEAR):
+        rows = pd.read_csv(bordeaux_data(year), low_memory=False)
+        sales = clean(rows)
+        sales.to_csv(clean_data(year), index=False)
+        median = sales[TARGET].median()
+        print(f"{year}: {len(rows):,} rows -> {len(sales):,} sales, median {median:,.0f} €/m²")
 
-    # Aggregating by mutation
-    df_grouped = df_clean.groupby('id_mutation').agg(agg_rules).reset_index()
-    print(f"   - Grouped into unique transactions: {len(df_grouped)}")
-
-    # 4) Feature Engineering
-    print("\n3. Feature Engineering...")
-
-    # Price per sqm & avoid division by 0
-    df_grouped = df_grouped[df_grouped['surface_reelle_bati'] > 0]
-    df_grouped['prix_m2'] = df_grouped['valeur_fonciere'] / df_grouped['surface_reelle_bati']
-
-    print(f"   - Calculated Price/m² (removed 0 surface rows): {len(df_grouped)}")
-
-    # 5) Remove outliers
-    print("\n4. Removing Outliers...")
-    print(f"   - Price/m² constraints: 500€ < p < 15,000€")
-
-    initial_count = len(df_grouped)
-    df_final = df_grouped[
-        (df_grouped['prix_m2'] > 500) &
-        (df_grouped['prix_m2'] < 15000)
-    ]
-    removed = initial_count - len(df_final)
-    print(f"   - Removed {removed} outliers")
-
-    # 5.5) Additional outlier filtering on surface area and room count
-    print("\n4a. Additional outlier filtering...")
-    # Remove extreme surface outliers (likly non residential properties)
-    surface_before = len(df_final)
-    df_final = df_final[df_final['surface_reelle_bati'] <= 500]  # <= 500 m²
-    surface_removed = surface_before - len(df_final)
-    print(f"   - Removed {surface_removed} extreme surface outliers (>500 m²)")
-
-    # nombre_pieces_principales > 0 to prevent division by zero in features
-    pieces_before = len(df_final)
-    df_final = df_final[df_final['nombre_pieces_principales'] > 0]  # > 0 rooms
-    pieces_removed = pieces_before - len(df_final)
-    print(f"   - Removed {pieces_removed} rooms with zero or negative room count")
-
-    # 6) Additional cleaning: drop rows with missing latitude & longitude
-    print("\n5. Dropping missing latitude/longitude...")
-    before = len(df_final)
-    df_final = df_final.dropna(subset=['latitude', 'longitude'])
-    after = len(df_final)
-    print(f"   - Removed {before - after} rows with missing latitude/longitude")
-
-    # 7) Save
-    print(f"\nSaving to {output_path}...")
-    df_final.to_csv(output_path, index=False)
-    print(f"Done! Final dataset shape: {df_final.shape}")
-
-    # Final check on stats
-    print("\nFinal Stats (Price/m²):")
-    print(df_final['prix_m2'].describe())
 
 if __name__ == "__main__":
-    clean_data()
+    main()

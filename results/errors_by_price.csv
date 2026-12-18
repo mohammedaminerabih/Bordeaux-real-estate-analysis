@@ -1,0 +1,6 @@
+price_quintile,sales,mean_residual,mae
+1 (cheapest),905,-1181,1191
+2,923,-555,644
+3,886,-226,462
+4,905,208,473
+5 (dearest),905,1411,1454

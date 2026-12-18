@@ -1,0 +1,21 @@
+model,fold,mae,rmse,r2
+Median baseline,1,1111.3439,1470.8555,-0.0014
+Linear regression,1,963.9165,1298.9896,0.2190
+Random Forest,1,930.6475,1259.3613,0.2659
+Gradient Boosting,1,951.0346,1276.7336,0.2455
+Median baseline,2,1124.8403,1558.3131,-0.0142
+Linear regression,2,924.9054,1339.4560,0.2507
+Random Forest,2,892.7445,1265.9265,0.3307
+Gradient Boosting,2,918.0436,1383.1579,0.2010
+Median baseline,3,984.6942,1347.6676,-0.0223
+Linear regression,3,857.0403,1164.7645,0.2364
+Random Forest,3,828.9055,1139.9278,0.2686
+Gradient Boosting,3,849.8263,1152.1849,0.2528
+Median baseline,4,964.0758,1323.1245,-0.0174
+Linear regression,4,854.8893,1190.2768,0.1766
+Random Forest,4,805.4716,1137.3822,0.2482
+Gradient Boosting,4,837.0755,1174.2132,0.1987
+Median baseline,5,1040.4143,1420.3364,-0.0171
+Linear regression,5,888.5032,1234.7497,0.2313
+Random Forest,5,869.2835,1208.0106,0.2643
+Gradient Boosting,5,860.5333,1204.1696,0.2689
